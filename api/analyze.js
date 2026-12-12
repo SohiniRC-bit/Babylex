@@ -12,36 +12,40 @@ export default async function handler(req, res) {
 
   const caregiverPrompt = `You are a caregiver using motherese with a baby focused on "${topWord}" from: "${utterance}". Write 1-2 sentences reinforcing that word warmly. ONLY the caregiver words, no labels, no quotes.`
 
-  const headers = {
-    'Content-Type': 'application/json',
-    'x-api-key': process.env.ANTHROPIC_API_KEY,
-    'anthropic-version': '2023-06-01'
+  const askClaude = async (prompt) => {
+    const response = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': process.env.ANTHROPIC_API_KEY,
+        'anthropic-version': '2023-06-01'
+      },
+      body: JSON.stringify({
+        model: 'claude-sonnet-5-5',
+        max_tokens: 2000,
+        messages: [{ role: 'user', content: prompt }]
+      })
+    })
+
+    const data = await response.json()
+    if (data.error) throw new Error(data.error.message)
+
+    const block = data.content.find(b => b.type === 'text')
+    if (!block) throw new Error('No text in API response')
+    return block.text.trim()
   }
 
   try {
-    const [segRes, careRes] = await Promise.all([
-      fetch('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ model: 'claude-sonnet-4-20250514', max_tokens: 1000, messages: [{ role: 'user', content: segmentPrompt }] })
-      }),
-      fetch('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ model: 'claude-sonnet-4-20250514', max_tokens: 300, messages: [{ role: 'user', content: caregiverPrompt }] })
-      })
+    const [segText, caregiverResponse] = await Promise.all([
+      askClaude(segmentPrompt),
+      askClaude(caregiverPrompt)
     ])
 
-    const segData = await segRes.json()
-    const careData = await careRes.json()
-
-    if (segData.error) return res.status(500).json({ error: segData.error.message })
-
-    const segments = JSON.parse(segData.content[0].text)
-    const caregiverResponse = careData.content[0].text.trim()
+    const segments = JSON.parse(segText.replace(/```json|```/g, '').trim())
 
     return res.status(200).json({ segments, caregiverResponse })
   } catch (err) {
+    console.error(err)
     return res.status(500).json({ error: 'API call failed', detail: err.message })
   }
 }
